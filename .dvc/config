@@ -1,0 +1,4 @@
+[core]
+    remote = team-drive
+['remote "team-drive"']
+    url = gdrive://1usNszkJWcQ5wnEOBuLDTrghWzmiCZ8k6
