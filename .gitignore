@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+mlruns/
+logs/
+data/raw/
+data/processed/
+models/*.joblib
+models/*.json
+reports/*.json
+reports/*.csv
+reports/*.txt
+sample_request.json
