@@ -1,8 +1,8 @@
-pandas
-numpy
-scikit-learn
-joblib
-fastapi
-uvicorn[standard]
-pydantic
-prometheus-client
+fastapi==0.141.1
+uvicorn==0.52.1
+pydantic==2.13.4
+pandas==2.3.3
+numpy==2.4.6
+joblib==1.5.3
+scikit-learn==1.9.0
+prometheus-client==0.26.0
