@@ -1,176 +1,126 @@
 import json
-import logging
-import time
-from pathlib import Path
-from typing import Any
+import os
+from typing import Dict
 
 import joblib
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Response
-from prometheus_client import (
-    CONTENT_TYPE_LATEST,
-    Counter,
-    Gauge,
-    Histogram,
-    generate_latest,
-)
+from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, generate_latest
 from pydantic import BaseModel
 
-ROOT = Path(__file__).resolve().parents[1]
+MODEL_PATH = os.getenv("MODEL_PATH", "models/ids_model.joblib")
+SCHEMA_PATH = os.getenv("SCHEMA_PATH", "models/feature_schema.json")
 
-MODEL_PATH = ROOT / "models" / "ids_model.joblib"
-SCHEMA_PATH = ROOT / "models" / "feature_schema.json"
-LOG_DIR = ROOT / "logs"
+REQUESTS = Counter("ids_api_requests_total", "Requetes HTTP", ["endpoint"])
+PREDICTIONS = Counter("ids_predictions_total", "Predictions", ["label"])
+MODEL_READY = Gauge("ids_model_ready", "1 si le modele est charge")
 
-LOG_DIR.mkdir(exist_ok=True)
+app = FastAPI(title="IDS MLOps API", version="1.0.0")
 
-logging.basicConfig(
-    filename=LOG_DIR / "api.log",
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s",
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
-logger = logging.getLogger("ids-api")
-
-REQUEST_COUNTER = Counter(
-    "ids_api_requests_total",
-    "Nombre total de requêtes API",
-    ["endpoint"],
-)
-
-PREDICTION_COUNTER = Counter(
-    "ids_predictions_total",
-    "Nombre de prédictions",
-    ["result"],
-)
-
-PREDICTION_LATENCY = Histogram(
-    "ids_prediction_duration_seconds",
-    "Durée de prédiction",
-)
-
-MODEL_READY = Gauge(
-    "ids_model_ready",
-    "1 si le modèle est disponible, 0 sinon",
-)
-
-app = FastAPI(
-    title="Network Intrusion Detection API",
-    version="1.0.0",
-)
+model = None
+FEATURES = []
 
 
-class FlowRequest(BaseModel):
-    features: dict[str, Any]
-
-
-def artifacts_exist():
-    return MODEL_PATH.exists() and SCHEMA_PATH.exists()
+def load_features(path):
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, list):
+        return [str(x).strip() for x in data]
+    if isinstance(data, dict):
+        for key in ("features", "feature_names", "columns", "feature_columns", "numeric_features"):
+            if key in data and isinstance(data[key], list):
+                return [str(x).strip() for x in data[key]]
+        for value in data.values():
+            if isinstance(value, list) and len(value) >= 10 and all(isinstance(x, str) for x in value):
+                return [x.strip() for x in value]
+    raise ValueError("Format de feature_schema.json non reconnu")
 
 
 def load_artifacts():
-    if not artifacts_exist():
+    global model, FEATURES
+    try:
+        obj = joblib.load(MODEL_PATH)
+        if isinstance(obj, dict):
+            obj = obj.get("model") or obj.get("pipeline")
+        model = obj
+        FEATURES = load_features(SCHEMA_PATH)
+        MODEL_READY.set(1)
+    except Exception:
+        model = None
+        FEATURES = []
         MODEL_READY.set(0)
-        raise FileNotFoundError("Modèle introuvable. Lancez train.py.")
 
-    model = joblib.load(MODEL_PATH)
-    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    MODEL_READY.set(1)
 
-    return model, schema
+load_artifacts()
+
+
+def to_label(value):
+    text = str(value).strip()
+    if text in ("0", "0.0"):
+        return "BENIGN"
+    if text in ("1", "1.0"):
+        return "ATTACK"
+    return text
+
+
+class PredictRequest(BaseModel):
+    features: Dict[str, float]
 
 
 @app.get("/")
 def root():
-    REQUEST_COUNTER.labels(endpoint="/").inc()
-    return {
-        "service": "Network Intrusion Detection API",
-        "version": "1.0.0",
-    }
+    REQUESTS.labels("root").inc()
+    return {"service": "Network Intrusion Detection API", "docs": "/docs"}
 
 
 @app.get("/health")
 def health():
-    REQUEST_COUNTER.labels(endpoint="/health").inc()
-
-    available = artifacts_exist()
-    MODEL_READY.set(1 if available else 0)
-
-    return {
-        "status": "ok" if available else "model_not_ready",
-        "model_available": available,
-    }
+    REQUESTS.labels("health").inc()
+    return {"status": "ok", "model_available": model is not None}
 
 
 @app.get("/model-info")
 def model_info():
-    REQUEST_COUNTER.labels(endpoint="/model-info").inc()
-
-    try:
-        _, schema = load_artifacts()
-        return {
-            "model_name": schema["model_name"],
-            "features_count": len(schema["features"]),
-            "classes": schema["classes"],
-        }
-    except FileNotFoundError as error:
-        raise HTTPException(status_code=503, detail=str(error))
+    REQUESTS.labels("model-info").inc()
+    if model is None:
+        raise HTTPException(status_code=503, detail="Modele indisponible")
+    classes = [to_label(c) for c in getattr(model, "classes_", [])]
+    return {
+        "model_type": type(model).__name__,
+        "n_features": len(FEATURES),
+        "classes": classes,
+        "features": FEATURES,
+    }
 
 
 @app.post("/predict")
-def predict(request: FlowRequest):
-    REQUEST_COUNTER.labels(endpoint="/predict").inc()
-    start_time = time.perf_counter()
-
-    try:
-        model, schema = load_artifacts()
-        expected_features = schema["features"]
-
-        input_df = pd.DataFrame([request.features])
-        input_df.columns = input_df.columns.str.strip()
-
-        aligned_df = input_df.reindex(columns=expected_features)
-        aligned_df = aligned_df.apply(pd.to_numeric, errors="coerce")
-        aligned_df = aligned_df.replace([np.inf, -np.inf], np.nan)
-
-        prediction = int(model.predict(aligned_df)[0])
-        probabilities = model.predict_proba(aligned_df)[0]
-
-        attack_index = list(
-            model.named_steps["classifier"].classes_
-        ).index(1)
-
-        attack_score = float(probabilities[attack_index])
-        result = "ATTACK" if prediction == 1 else "BENIGN"
-
-        PREDICTION_COUNTER.labels(result=result).inc()
-        PREDICTION_LATENCY.observe(time.perf_counter() - start_time)
-
-        logger.info(
-            "prediction=%s score=%.4f features=%s",
-            result,
-            attack_score,
-            len(request.features),
-        )
-
-        return {
-            "prediction": result,
-            "attack_score": attack_score,
-            "threshold": 0.5,
-        }
-
-    except FileNotFoundError as error:
-        raise HTTPException(status_code=503, detail=str(error))
-
-    except Exception as error:
-        logger.exception("Erreur prediction: %s", error)
-        raise HTTPException(status_code=500, detail=str(error))
+def predict(req: PredictRequest):
+    REQUESTS.labels("predict").inc()
+    if model is None:
+        raise HTTPException(status_code=503, detail="Modele indisponible")
+    row = {name: float(req.features.get(name, 0.0)) for name in FEATURES}
+    X = pd.DataFrame([row], columns=FEATURES).replace([np.inf, -np.inf], 0.0).fillna(0.0)
+    label = to_label(model.predict(X)[0])
+    score = None
+    if hasattr(model, "predict_proba"):
+        classes = [to_label(c) for c in model.classes_]
+        proba = model.predict_proba(X)[0]
+        idx = classes.index("ATTACK") if "ATTACK" in classes else len(classes) - 1
+        score = float(proba[idx])
+    PREDICTIONS.labels(label).inc()
+    return {"prediction": label, "attack_score": score}
 
 
 @app.get("/metrics")
 def metrics():
-    return Response(
-        content=generate_latest(),
-        media_type=CONTENT_TYPE_LATEST,
-    )
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
