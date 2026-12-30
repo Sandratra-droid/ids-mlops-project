@@ -53,3 +53,14 @@ def test_prediction():
     result = response.json()
     assert result["prediction"] in ["BENIGN", "ATTACK"]
     assert 0 <= result["attack_score"] <= 1
+
+@pytest.mark.skipif(
+    not MODEL_PATH.exists() or not SCHEMA_PATH.exists(),
+    reason="Modèle absent",
+)
+def test_predict_batch():
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    row = {feature: 0 for feature in schema["features"]}
+    response = client.post("/predict-batch", json={"rows": [row, row]})
+    assert response.status_code == 200
+    assert response.json()["count"] == 2    

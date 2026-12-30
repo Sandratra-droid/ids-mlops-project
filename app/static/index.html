@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IDS MLOps - Détection d'intrusions réseau</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--line:#334155;--txt:#e2e8f0;--mut:#94a3b8;--ok:#22c55e;--bad:#ef4444;--acc:#3b82f6}
+*{box-sizing:border-box}
+body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--txt)}
+header{display:flex;justify-content:space-between;align-items:center;padding:16px 28px;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:10px}
+h1{font-size:20px;margin:0}
+h1 small{display:block;font-size:12px;color:var(--mut);font-weight:normal;margin-top:3px}
+.pill{padding:6px 14px;border-radius:20px;font-size:13px;background:#475569}
+.pill.ok{background:#166534}.pill.ko{background:#991b1b}
+main{max-width:1100px;margin:0 auto;padding:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card .k{font-size:12px;color:var(--mut)}
+.card .v{font-size:22px;font-weight:600;margin-top:4px}
+nav{display:flex;gap:6px;margin:16px 0;flex-wrap:wrap}
+nav button{background:var(--card);color:var(--txt);border:1px solid var(--line);padding:9px 16px;border-radius:8px;cursor:pointer}
+nav button.on{background:var(--acc);border-color:var(--acc)}
+.tab{display:none}.tab.on{display:block}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:28px;text-align:center;color:var(--mut);cursor:pointer}
+.drop.over{border-color:var(--acc);color:var(--txt)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
+select{background:#0b1220;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+button.act{cursor:pointer;background:var(--acc);color:#fff;border:1px solid var(--acc);border-radius:8px;padding:8px 16px}
+button.act.sec{background:#0b1220;border-color:var(--line);color:var(--txt)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left}
+tr.click{cursor:pointer}tr.click:hover{background:#273449}
+.badge{padding:2px 10px;border-radius:12px;font-size:12px;font-weight:600}
+.badge.BENIGN{background:#14532d;color:#bbf7d0}.badge.ATTACK{background:#7f1d1d;color:#fecaca}
+.bar{height:8px;background:#0b1220;border-radius:4px;width:90px;display:inline-block;vertical-align:middle;margin-right:6px}
+.bar i{display:block;height:100%;border-radius:4px;background:var(--bad)}
+.donut{width:110px;height:110px;border-radius:50%;margin:6px auto;position:relative}
+.donut::after{content:"";position:absolute;inset:24px;background:var(--card);border-radius:50%}
+textarea{width:100%;height:190px;background:#0b1220;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:10px;font-family:Consolas,monospace;font-size:12px}
+pre{background:#0b1220;padding:12px;border-radius:8px;overflow:auto;font-size:12px;margin:0}
+.msg{color:var(--mut);font-size:13px}
+.scroll{max-height:420px;overflow:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>IDS MLOps<small>Détection d'intrusions réseau - données CICIDS</small></h1>
+  <div id="status" class="pill">Vérification de l'API...</div>
+</header>
+<main>
+  <div class="grid">
+    <div class="card"><div class="k">Modèle</div><div class="v" id="k-model">-</div></div>
+    <div class="card"><div class="k">Variables d'entrée</div><div class="v" id="k-feat">-</div></div>
+    <div class="card"><div class="k">Classes</div><div class="v" id="k-cls">-</div></div>
+    <div class="card"><div class="k">Latence API</div><div class="v" id="k-lat">-</div></div>
+  </div>
+
+  <nav>
+    <button data-t="csv" class="on" onclick="show('csv')">Analyse CSV</button>
+    <button data-t="manual" onclick="show('manual')">Prédiction manuelle</button>
+    <button data-t="metrics" onclick="show('metrics')">Métriques API</button>
+    <button data-t="about" onclick="show('about')">Architecture</button>
+  </nav>
+
+  <section id="tab-csv" class="tab on">
+    <div class="drop" id="drop">Glissez un fichier CSV ici ou cliquez pour le choisir<br><span id="fname" class="msg">Aucun fichier</span></div>
+    <input type="file" id="file" accept=".csv" hidden>
+    <div class="row">
+      <span class="msg">Lignes à analyser (échantillon aléatoire) :</span>
+      <select id="max"><option>100</option><option selected>300</option><option>1000</option></select>
+      <button class="act" onclick="analyze()">Analyser</button>
+      <button class="act sec" onclick="exportCSV()">Exporter les résultats</button>
+      <span id="msg" class="msg"></span>
+    </div>
+    <div id="res" style="display:none">
+      <div class="grid" id="stats"></div>
+      <div class="row"><span class="msg">Filtre :</span>
+        <select id="flt" onchange="renderTable()"><option value="">Tous</option><option>ATTACK</option><option>BENIGN</option></select>
+        <span class="msg">Cliquez sur une ligne pour la tester dans la prédiction manuelle.</span>
+      </div>
+      <div class="card scroll"><table id="tbl"></table></div>
+    </div>
+  </section>
+
+  <section id="tab-manual" class="tab">
+    <div class="card">
+      <p class="msg">Saisissez les valeurs d'un flux réseau (les variables absentes valent 0) ou chargez une ligne depuis l'analyse CSV.</p>
+      <textarea id="payload"></textarea>
+      <div class="row">
+        <button class="act sec" onclick="sampleZero()">Exemple à zéro</button>
+        <button class="act" onclick="predictOne()">Prédire</button>
+      </div>
+      <div id="one"></div>
+    </div>
+  </section>
+
+  <section id="tab-metrics" class="tab">
+    <div class="card"><p class="msg">Compteurs exposés par l'API (format Prometheus, endpoint /metrics).</p><pre id="metrics">-</pre></div>
+  </section>
+
+  <section id="tab-about" class="tab">
+    <div class="card">
+      <p>Chaîne MLOps : données CICIDS (DVC) &rarr; entraînement (src/train.py) &rarr; modèle et schéma des variables &rarr; API FastAPI &rarr; interface web.</p>
+      <p>Endpoints : <b>/health</b> (état), <b>/model-info</b> (modèle), <b>/predict</b> (un flux), <b>/predict-batch</b> (fichier CSV), <b>/metrics</b> (supervision).</p>
+      <p>Déploiement : API sur Render, interface servie par l'API (/ui) et sur Hugging Face Spaces.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+const LOCAL = ["127.0.0.1", "localhost"].includes(location.hostname) || location.hostname.endsWith("onrender.com");
+const API_URL = LOCAL ? "" : "https://ids-mlops-api-deploy.onrender.com";
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let features = [], rowsData = [], results = [], truth = [], fileText = null;
+
+function show(name) {
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.id === "tab-" + name));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === name));
+  if (name === "metrics") loadMetrics();
+}
+
+async function check() {
+  const st = $("status");
+  for (let i = 1; i <= 10; i++) {
+    try {
+      const t0 = performance.now();
+      const r = await fetch(API_URL + "/health");
+      const lat = Math.round(performance.now() - t0);
+      if (r.ok) {
+        const h = await r.json();
+        st.textContent = h.model_available ? "API en ligne - modèle chargé" : "API en ligne - modèle absent";
+        st.className = "pill " + (h.model_available ? "ok" : "ko");
+        $("k-lat").textContent = lat + " ms";
+        if (h.model_available) await loadInfo();
+        return;
+      }
+      st.textContent = "API : HTTP " + r.status + " (essai " + i + "/10)";
+    } catch (e) {
+      st.textContent = "Erreur réseau : " + e.message + " (essai " + i + "/10)";
+    }
+    st.className = "pill ko";
+    await sleep(6000);
+  }
+}
+
+async function loadInfo() {
+  const m = await (await fetch(API_URL + "/model-info")).json();
+  features = m.features;
+  $("k-model").textContent = m.model_type;
+  $("k-feat").textContent = m.n_features;
+  $("k-cls").textContent = m.classes.join(" / ");
+  sampleZero();
+}
+
+function parseCSV(text) {
+  const rows = []; let row = [], cur = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(cur); cur = ""; }
+    else if (c === "\n") { row.push(cur); rows.push(row); row = []; cur = ""; }
+    else if (c !== "\r") cur += c;
+  }
+  if (cur !== "" || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+
+async function loadFile(file) {
+  fileText = await file.text();
+  $("fname").textContent = file.name + " (" + Math.round(file.size / 1024) + " Ko)";
+}
+
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+$("file").onchange = e => { if (e.target.files[0]) loadFile(e.target.files[0]); };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); };
+
+async function analyze() {
+  const msg = $("msg");
+  if (!features.length) { msg.textContent = "API pas encore prête."; return; }
+  if (!fileText) { msg.textContent = "Choisissez d'abord un fichier CSV."; return; }
+  const t = parseCSV(fileText);
+  const head = t[0].map(h => h.trim());
+  const labelIdx = head.findIndex(h => h.toLowerCase() === "label");
+  const known = head.filter(h => features.includes(h)).length;
+  if (known < 10) { msg.textContent = "Fichier non compatible : " + known + "/" + features.length + " variables reconnues."; return; }
+  let body = t.slice(1).filter(r => r.length > 1);
+  const max = parseInt($("max").value);
+  if (body.length > max) body = body.map(r => [Math.random(), r]).sort((a, b) => a[0] - b[0]).slice(0, max).map(x => x[1]);
+  truth = body.map(r => labelIdx >= 0 ? (r[labelIdx] || "").trim() : null);
+  rowsData = body.map(r => {
+    const o = {};
+    head.forEach((h, i) => { if (features.includes(h)) { const v = parseFloat(r[i]); o[h] = Number.isFinite(v) ? v : 0; } });
+    return o;
+  });
+  results = [];
+  try {
+    for (let i = 0; i < rowsData.length; i += 200) {
+      msg.textContent = "Analyse " + Math.min(i + 200, rowsData.length) + " / " + rowsData.length + "...";
+      const r = await fetch(API_URL + "/predict-batch", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({rows: rowsData.slice(i, i + 200)})
+      });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      results.push(...(await r.json()).results);
+    }
+  } catch (e) { msg.textContent = "Erreur : " + e.message; return; }
+  msg.textContent = "Analyse terminée.";
+  renderStats(); renderTable();
+  $("res").style.display = "block";
+}
+
+function renderStats() {
+  const n = results.length;
+  const att = results.filter(r => r.prediction === "ATTACK").length;
+  const pct = n ? Math.round(att * 1000 / n) / 10 : 0;
+  let acc = "-";
+  if (truth.some(x => x !== null)) {
+    const ok = results.filter((r, i) => r.prediction === (truth[i].toUpperCase() === "BENIGN" ? "BENIGN" : "ATTACK")).length;
+    acc = Math.round(ok * 1000 / n) / 10 + " %";
+  }
+  $("stats").innerHTML =
+    '<div class="card"><div class="k">Flux analysés</div><div class="v">' + n + '</div></div>' +
+    '<div class="card"><div class="k">Normaux (BENIGN)</div><div class="v" style="color:var(--ok)">' + (n - att) + '</div></div>' +
+    '<div class="card"><div class="k">Attaques détectées</div><div class="v" style="color:var(--bad)">' + att + '</div></div>' +
+    '<div class="card"><div class="k">Taux d\'attaque</div><div class="v">' + pct + ' %</div></div>' +
+    '<div class="card"><div class="k">Précision vs étiquettes</div><div class="v">' + acc + '</div></div>' +
+    '<div class="card"><div class="donut" style="background:conic-gradient(var(--bad) 0 ' + pct + '%, var(--ok) ' + pct + '% 100%)"></div></div>';
+}
+
+function renderTable() {
+  const f = $("flt").value;
+  const hasT = truth.some(x => x !== null);
+  let h = "<tr><th>#</th><th>Prédiction</th><th>Score d'attaque</th>" + (hasT ? "<th>Étiquette réelle</th>" : "") + "</tr>";
+  let shown = 0;
+  for (let i = 0; i < results.length && shown < 200; i++) {
+    const r = results[i];
+    if (f && r.prediction !== f) continue;
+    const s = r.attack_score == null ? 0 : r.attack_score;
+    h += '<tr class="click" onclick="loadRow(' + i + ')"><td>' + (i + 1) + '</td>' +
+      '<td><span class="badge ' + r.prediction + '">' + r.prediction + '</span></td>' +
+      '<td><span class="bar"><i style="width:' + Math.round(s * 100) + '%"></i></span>' + (r.attack_score == null ? "-" : s.toFixed(3)) + '</td>' +
+      (hasT ? "<td>" + truth[i] + "</td>" : "") + "</tr>";
+    shown++;
+  }
+  $("tbl").innerHTML = h;
+}
+
+function loadRow(i) {
+  $("payload").value = JSON.stringify({features: rowsData[i]}, null, 2);
+  $("one").innerHTML = "";
+  show("manual");
+}
+
+function sampleZero() {
+  const f = {};
+  features.forEach(n => { f[n] = 0; });
+  $("payload").value = JSON.stringify({features: f}, null, 2);
+}
+
+async function predictOne() {
+  const out = $("one");
+  try {
+    const r = await fetch(API_URL + "/predict", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: $("payload").value
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    out.innerHTML = '<p>Résultat : <span class="badge ' + j.prediction + '">' + j.prediction + '</span> &nbsp; score d\'attaque : ' +
+      (j.attack_score == null ? "-" : j.attack_score.toFixed(4)) + "</p>";
+  } catch (e) { out.textContent = "Erreur : " + e.message; }
+}
+
+async function loadMetrics() {
+  try {
+    const t = await (await fetch(API_URL + "/metrics")).text();
+    const lines = t.split("\n").filter(l => l.startsWith("ids_") && !l.includes("_created"));
+    $("metrics").textContent = lines.join("\n") || "Aucune métrique.";
+  } catch (e) { $("metrics").textContent = "Erreur : " + e.message; }
+}
+
+function exportCSV() {
+  if (!results.length) return;
+  let c = "ligne,prediction,attack_score,etiquette\n";
+  results.forEach((r, i) => { c += (i + 1) + "," + r.prediction + "," + (r.attack_score == null ? "" : r.attack_score) + "," + (truth[i] || "") + "\n"; });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([c], {type: "text/csv"}));
+  a.download = "resultats_ids.csv";
+  a.click();
+}
+
+check();
+</script>
+</body>
+</html>

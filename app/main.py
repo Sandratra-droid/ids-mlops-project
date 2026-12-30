@@ -1,6 +1,6 @@
 import json
 import os
-from typing import Dict
+from typing import Dict, List
 
 import joblib
 import numpy as np
@@ -9,6 +9,8 @@ from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, generate_latest
 from pydantic import BaseModel
+from pathlib import Path
+from fastapi.responses import FileResponse
 
 MODEL_PATH = os.getenv("MODEL_PATH", "models/ids_model.joblib")
 SCHEMA_PATH = os.getenv("SCHEMA_PATH", "models/feature_schema.json")
@@ -75,12 +77,17 @@ def to_label(value):
 class PredictRequest(BaseModel):
     features: Dict[str, float]
 
+class BatchRequest(BaseModel):
+    rows: List[Dict[str, float]]
 
 @app.get("/")
 def root():
     REQUESTS.labels("root").inc()
     return {"service": "Network Intrusion Detection API", "docs": "/docs"}
 
+@app.get("/ui")
+def ui():
+    return FileResponse(Path(__file__).parent / "static" / "index.html")
 
 @app.get("/health")
 def health():
@@ -119,6 +126,27 @@ def predict(req: PredictRequest):
     PREDICTIONS.labels(label).inc()
     return {"prediction": label, "attack_score": score}
 
+@app.post("/predict-batch")
+def predict_batch(req: BatchRequest):
+    REQUESTS.labels("predict-batch").inc()
+    if model is None:
+        raise HTTPException(status_code=503, detail="Modele indisponible")
+    if len(req.rows) == 0 or len(req.rows) > 2000:
+        raise HTTPException(status_code=400, detail="Entre 1 et 2000 lignes")
+    data = [{n: float(r.get(n, 0.0)) for n in FEATURES} for r in req.rows]
+    X = pd.DataFrame(data, columns=FEATURES).replace([np.inf, -np.inf], 0.0).fillna(0.0)
+    preds = model.predict(X)
+    scores = [None] * len(preds)
+    if hasattr(model, "predict_proba"):
+        classes = [to_label(c) for c in model.classes_]
+        idx = classes.index("ATTACK") if "ATTACK" in classes else len(classes) - 1
+        scores = model.predict_proba(X)[:, idx].tolist()
+    results = []
+    for p, s in zip(preds, scores):
+        label = to_label(p)
+        PREDICTIONS.labels(label).inc()
+        results.append({"prediction": label, "attack_score": s})
+    return {"count": len(results), "results": results}
 
 @app.get("/metrics")
 def metrics():
