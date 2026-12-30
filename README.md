@@ -35,7 +35,7 @@ pytest -v
 
 ## Déploiement
 - API : [https://ids-mlops-api.onrender.com](https://ids-mlops-api.onrender.com)
-- Interface : [https://huggingface.co/spaces/TON_COMPTE/ids-mlops-api](https://huggingface.co/spaces/TON_COMPTE/ids-mlops-api)
+- Interface : [https://huggingface.co/spaces/SandratraParson/ids-mlops-api](https://huggingface.co/spaces/SandratraParson/ids-mlops-api)
 - Dépôt de déploiement : [https://github.com/Sandratra-droid/ids-mlops-api-deploy](https://github.com/Sandratra-droid/ids-mlops-api-deploy)
 
 Le service gratuit Render s'endort après inactivité ; le premier appel peut prendre environ une minute.
